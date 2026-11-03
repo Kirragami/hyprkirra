@@ -4,16 +4,18 @@
 #include <algorithm>
 
 #include <hyprland/src/Compositor.hpp>
-#include <hyprland/src/desktop/Workspace.hpp>
-#include <hyprland/src/desktop/view/Window.hpp>
+#include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
 #include <hyprland/src/render/Renderer.hpp>
+#include <hyprland/src/render/WindowRenderPresentation.hpp>
 #include <hyprland/src/render/pass/RendererHintsPassElement.hpp>
 #include <hyprland/src/render/types.hpp>
 #include <hyprland/src/state/WorkspaceState.hpp>
+#include <hyprland/src/workspace/HLWorkspace.hpp>
 
+using namespace Desktop::View;
 using namespace Render;
 
 namespace WorkspaceZoom {
@@ -96,7 +98,7 @@ namespace WorkspaceZoom {
         return box;
     }
 
-    static void pushScale(PHLMONITOR mon, float s) {
+    static void pushScale(CRenderContext& ctx, PHLMONITOR mon, float s) {
         if (!g_pHyprRenderer || s >= 0.999f || !mon)
             return;
 
@@ -105,31 +107,31 @@ namespace WorkspaceZoom {
         mod.modifs.emplace_back(SRenderModifData::RMOD_TYPE_TRANSLATE, -c);
         mod.modifs.emplace_back(SRenderModifData::RMOD_TYPE_SCALE, s);
         mod.modifs.emplace_back(SRenderModifData::RMOD_TYPE_TRANSLATE, c);
-        g_pHyprRenderer->addPassElement(makeUnique<CRendererHintsPassElement>(CRendererHintsPassElement::SData{mod}));
+        IHyprRenderer::addPassElement(ctx, makeUnique<CRendererHintsPassElement>(CRendererHintsPassElement::SData{mod}));
     }
 
-    static void popScale(float s) {
+    static void popScale(CRenderContext& ctx, float s) {
         if (!g_pHyprRenderer || s >= 0.999f)
             return;
-        g_pHyprRenderer->addPassElement(makeUnique<CRendererHintsPassElement>(CRendererHintsPassElement::SData{SRenderModifData{}}));
+        IHyprRenderer::addPassElement(ctx, makeUnique<CRendererHintsPassElement>(CRendererHintsPassElement::SData{SRenderModifData{}}));
     }
 
-    static void hkRenderWindow(void* thisptr, PHLWINDOW pWindow, PHLMONITOR pMonitor, const Time::steady_tp& time, bool decorate, eRenderPassMode mode, bool ignorePosition,
-                               bool standalone) {
-        using orig_fn = void (*)(void*, PHLWINDOW, PHLMONITOR, const Time::steady_tp&, bool, eRenderPassMode, bool, bool);
+    static void hkRenderWindow(void* thisptr, CRenderContext& ctx, PHLWINDOW pWindow, PHLMONITOR pMonitor, const SWindowRenderPresentation& presentation,
+                               const Time::steady_tp& time, bool decorate, eRenderPassMode mode, bool ignorePosition, bool standalone) {
+        using orig_fn = void (*)(void*, CRenderContext&, PHLWINDOW, PHLMONITOR, const SWindowRenderPresentation&, const Time::steady_tp&, bool, eRenderPassMode, bool, bool);
         auto orig     = (orig_fn)g_hook->m_original;
 
         if (g_inHook || standalone || ignorePosition || !pWindow) {
-            orig(thisptr, pWindow, pMonitor, time, decorate, mode, ignorePosition, standalone);
+            orig(thisptr, ctx, pWindow, pMonitor, presentation, time, decorate, mode, ignorePosition, standalone);
             return;
         }
 
         // Pinned windows stay on every workspace; don't zoom them with the switch.
-        const float s = pWindow->m_pinned ? 1.f : scaleFor(pWindow->m_workspace);
+        const float s = (pWindow->m_state & WINDOW_STATE_PINNED) ? 1.f : scaleFor(pWindow->m_workspace);
         g_inHook      = true;
-        pushScale(pMonitor, s);
-        orig(thisptr, pWindow, pMonitor, time, decorate, mode, ignorePosition, standalone);
-        popScale(s);
+        pushScale(ctx, pMonitor, s);
+        orig(thisptr, ctx, pWindow, pMonitor, presentation, time, decorate, mode, ignorePosition, standalone);
+        popScale(ctx, s);
         g_inHook = false;
     }
 

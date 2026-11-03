@@ -8,12 +8,13 @@
 
 #include <hyprland/src/Compositor.hpp>
 #include <hyprland/src/SharedDefs.hpp>
-#include <hyprland/src/desktop/Workspace.hpp>
-#include <hyprland/src/desktop/view/Window.hpp>
+#include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/render/Renderer.hpp>
+#include <hyprland/src/workspace/HLWorkspace.hpp>
 
 using namespace Desktop::View;
 using Clock = std::chrono::steady_clock;
@@ -34,13 +35,17 @@ namespace FocusTrail {
     static CHyprSignalListener  g_tick;
     static CHyprSignalListener  g_reloaded;
 
+    static bool isPinned(PHLWINDOW w) {
+        return w && (w->m_state & WINDOW_STATE_PINNED);
+    }
+
     static CBox windowBox(PHLWINDOW w, IGeometric::eGeometricValueType type) {
         if (!w)
             return {};
 
         CBox box = w->geometricBox(type);
-        box.translate(w->m_floatingOffset);
-        if (w->m_workspace && !w->m_pinned && w->m_workspace->m_renderOffset)
+        box.translate(w->presentation().floatingOffset());
+        if (w->m_workspace && !isPinned(w) && w->m_workspace->m_renderOffset)
             box.translate(w->m_workspace->m_renderOffset->value());
         return box;
     }
@@ -48,15 +53,15 @@ namespace FocusTrail {
     static bool shouldShow(PHLWINDOW w) {
         if (!validMapped(w) || w->isHidden())
             return false;
-        if (w->m_X11DoesntWantBorders)
+        if (w->backend().traits().suggestsNoBorder)
             return false;
         if (w->m_ruleApplicator && !w->m_ruleApplicator->decorate().valueOrDefault())
             return false;
         if (Fullscreen::controller() && Fullscreen::controller()->isFullscreen(w, Fullscreen::FSMODE_FULLSCREEN))
             return false;
-        if (!w->m_pinned) {
+        if (!isPinned(w)) {
             const auto ws = w->m_workspace;
-            if (!ws || !ws->isVisible())
+            if (!ws || !ws->visible())
                 return false;
         }
         return true;
@@ -103,7 +108,7 @@ namespace FocusTrail {
     }
 
     static bool followWsZoom(PHLWINDOW w) {
-        return w && !w->m_pinned && WorkspaceZoom::inbound(w->m_workspace);
+        return w && !isPinned(w) && WorkspaceZoom::inbound(w->m_workspace);
     }
 
     static void pinToZoomingWindow(PHLWINDOW w) {
@@ -236,13 +241,21 @@ namespace FocusTrail {
         }
     }
 
-    static void onRenderStage(eRenderStage stage) {
-        if (stage != RENDER_POST_WINDOWS)
+    static void onRenderStage(const Event::SRenderStageEvent& ev) {
+        if (ev.stage != RENDER_POST_WINDOWS)
             return;
         if (!g_ready || !g_enabled || !g_pHyprRenderer)
             return;
 
-        const auto mon = g_pHyprRenderer->m_renderData.pMonitor.lock();
+        Render::CRenderContext* ctx = nullptr;
+        if (ev.context)
+            ctx = &ev.context->get();
+        else if (g_pHyprRenderer->context().active())
+            ctx = &g_pHyprRenderer->context();
+        if (!ctx)
+            return;
+
+        const auto mon = ev.monitor ? ev.monitor : ctx->m_data.pMonitor.lock();
         if (!mon)
             return;
 
@@ -252,7 +265,7 @@ namespace FocusTrail {
 
         CBox win{g_pos, g_size};
         win.translate(-mon->m_position).scale(mon->m_scale).round();
-        hudDrawFrame(win, static_cast<float>(mon->m_scale), 1.f, g_style);
+        hudDrawFrame(*ctx, win, static_cast<float>(mon->m_scale), 1.f, g_style);
         g_damaged = CBox{g_pos, g_size};
     }
 
@@ -261,7 +274,7 @@ namespace FocusTrail {
 
         g_reloaded = Event::bus()->m_events.config.reloaded.listen([] { pullConfig(true); });
         g_tick     = Event::bus()->m_events.tick.listen([] { onTick(); });
-        g_render   = Event::bus()->m_events.render.stage.listen([](eRenderStage stage) { onRenderStage(stage); });
+        g_render   = Event::bus()->m_events.render.stage.listen([](const Event::SRenderStageEvent& ev) { onRenderStage(ev); });
 
         g_ready    = false;
         g_t        = 1.f;
