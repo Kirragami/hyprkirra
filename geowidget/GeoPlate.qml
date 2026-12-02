@@ -26,21 +26,29 @@ Item {
         }
     }
 
+    function rollGap(): int {
+        return 80 + Math.floor(Math.random() * 71)
+    }
+
     onLiveChanged: {
         plate.phase = 0
         stagger.stop()
-        if (plate.live)
+        if (plate.live) {
+            stagger.interval = plate.rollGap()
             stagger.restart()
+        }
     }
 
     Timer {
         id: stagger
-        interval: 60
-        repeat: true
+        interval: 110
+        repeat: false
         onTriggered: {
             plate.phase += 1
-            if (plate.phase >= 4)
-                stagger.stop()
+            if (plate.phase < 4) {
+                stagger.interval = plate.rollGap()
+                stagger.restart()
+            }
         }
     }
 
