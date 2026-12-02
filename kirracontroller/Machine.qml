@@ -17,6 +17,7 @@ Item {
     property var rodWait: []
     property real heat: 0
     property bool locked: false
+    property real markBlend: 0
     property real accentOut: 0
     property real outerA: 0
     property real innerA: 0
@@ -191,6 +192,73 @@ Item {
         space.partV = v
     }
 
+    function poseJson(): string {
+        return JSON.stringify({
+            t: space.t,
+            ringA: space.ringA,
+            ringV: space.ringV,
+            partA: space.partA,
+            partV: space.partV,
+            rod: space.rod,
+            rodT: space.rodT,
+            rodWait: space.rodWait,
+            innerA: space.innerA,
+            innerV: space.innerV,
+            outerA: space.outerA,
+            outerV: space.outerV,
+            markSeed: space.markSeed,
+            inkIdx: space.inkIdx,
+            inkHold: space.inkHold,
+            inkPool: space.inkPool
+        })
+    }
+
+    function applyPose(raw: string): void {
+        if (!raw || !raw.length)
+            return
+        let data = null
+        try {
+            data = JSON.parse(raw)
+        } catch (e) {
+            return
+        }
+        if (!data)
+            return
+        if (data.t !== undefined)
+            space.t = data.t
+        if (data.ringA)
+            space.ringA = data.ringA
+        if (data.ringV)
+            space.ringV = data.ringV
+        if (data.partA)
+            space.partA = data.partA
+        if (data.partV)
+            space.partV = data.partV
+        if (data.rod)
+            space.rod = data.rod
+        if (data.rodT)
+            space.rodT = data.rodT
+        if (data.rodWait)
+            space.rodWait = data.rodWait
+        if (data.innerA !== undefined)
+            space.innerA = data.innerA
+        if (data.innerV !== undefined)
+            space.innerV = data.innerV
+        if (data.outerA !== undefined)
+            space.outerA = data.outerA
+        if (data.outerV !== undefined)
+            space.outerV = data.outerV
+        if (data.markSeed !== undefined)
+            space.markSeed = data.markSeed
+        if (data.inkIdx)
+            space.inkIdx = data.inkIdx
+        if (data.inkHold)
+            space.inkHold = data.inkHold
+        if (data.inkPool)
+            space.inkPool = data.inkPool
+        plate.requestPaint()
+    }
+
     function burst(): void {
         const punch = 0.28 + Math.max(0.2, space.heat) * 0.32
         space.innerV = space.innerV * 0.35 - punch
@@ -296,6 +364,7 @@ Item {
     onLockedChanged: plate.requestPaint()
     onAccentOutChanged: plate.requestPaint()
     onMarkSeedChanged: plate.requestPaint()
+    onMarkBlendChanged: plate.requestPaint()
 
     Canvas {
         id: plate
@@ -946,7 +1015,101 @@ Item {
             ctx.stroke()
         }
 
-        space.drawMarkK(ctx, cx, cy, cr * 0.7, ink, warn, g)
+        space.drawMark(ctx, cx, cy, cr * 0.7, ink, warn, g, pulse)
+    }
+
+    function drawMark(ctx: var, x: real, y: real, s: real, ink: var, warn: var, g: real, lit: real): void {
+        const b = space.markBlend
+        if (b <= 0.02) {
+            space.drawMarkK(ctx, x, y, s, ink, warn, g)
+            return
+        }
+        if (b >= 0.98) {
+            space.drawLock(ctx, x, y, s, ink, warn, g, lit)
+            return
+        }
+        const bands = 8
+        const top = y - s * 1.05
+        const boxH = s * 2.05
+        const bandH = boxH / bands
+        const left = x - s * 0.9
+        const boxW = s * 1.8
+        const shake = Math.sin(b * Math.PI)
+        for (let i = 0; i < bands; i++) {
+            ctx.save()
+            ctx.beginPath()
+            ctx.rect(left, top + i * bandH, boxW, bandH + 0.5)
+            ctx.clip()
+            ctx.translate((Math.random() - 0.5) * s * 0.62 * shake, 0)
+            if ((i + 0.5) / bands < b)
+                space.drawLock(ctx, x, y, s, ink, warn, g, lit)
+            else
+                space.drawMarkK(ctx, x, y, s, ink, warn, g)
+            ctx.restore()
+        }
+        ctx.save()
+        ctx.globalAlpha = 0.9 * g * shake
+        ctx.fillStyle = warn
+        ctx.fillRect(left, top + b * boxH, boxW, 1.6)
+        ctx.restore()
+    }
+
+    function drawLock(ctx: var, x: real, y: real, s: real, ink: var, warn: var, g: real, lit: real): void {
+        ctx.save()
+        ctx.lineCap = "butt"
+        ctx.lineJoin = "miter"
+        ctx.miterLimit = 2
+        ctx.setLineDash([])
+
+        const w = Math.max(1.25, s * 0.055)
+        const bw = s * 0.92
+        const bh = s * 0.58
+        const bx = x - bw * 0.5
+        const by = y - s * 0.02
+        const cut = Math.max(3, s * 0.07)
+        const shR = bw * 0.32
+
+        ctx.beginPath()
+        ctx.arc(x, by, shR, Math.PI, 0, false)
+        ctx.moveTo(x - shR, by)
+        ctx.lineTo(x - shR, by + s * 0.1)
+        ctx.moveTo(x + shR, by)
+        ctx.lineTo(x + shR, by + s * 0.1)
+        ctx.strokeStyle = ink
+        ctx.globalAlpha = 0.95 * g
+        ctx.lineWidth = w
+        ctx.stroke()
+
+        ctx.beginPath()
+        ctx.moveTo(bx + cut, by)
+        ctx.lineTo(bx + bw - cut, by)
+        ctx.lineTo(bx + bw, by + cut)
+        ctx.lineTo(bx + bw, by + bh - cut)
+        ctx.lineTo(bx + bw - cut, by + bh)
+        ctx.lineTo(bx + cut, by + bh)
+        ctx.lineTo(bx, by + bh - cut)
+        ctx.lineTo(bx, by + cut)
+        ctx.closePath()
+        ctx.strokeStyle = ink
+        ctx.globalAlpha = 0.95 * g
+        ctx.lineWidth = w
+        ctx.stroke()
+
+        const ky = by + bh * 0.42
+        ctx.beginPath()
+        ctx.arc(x, ky, s * 0.065, 0, Math.PI * 2)
+        ctx.fillStyle = warn
+        ctx.globalAlpha = g * lit
+        ctx.fill()
+        ctx.beginPath()
+        ctx.moveTo(x - s * 0.022, ky + s * 0.03)
+        ctx.lineTo(x + s * 0.022, ky + s * 0.03)
+        ctx.lineTo(x + s * 0.012, ky + s * 0.18)
+        ctx.lineTo(x - s * 0.012, ky + s * 0.18)
+        ctx.closePath()
+        ctx.fill()
+
+        ctx.restore()
     }
 
     function drawMarkK(ctx: var, x: real, y: real, s: real, ink: var, warn: var, g: real): void {

@@ -17,6 +17,21 @@ ShellRoot {
         function close(): void {
             Command.dismiss()
         }
+        function lock(): void {
+            Command.callLock()
+        }
+        function park(): void {
+            Command.callPark()
+        }
+        function recall(pose: string): string {
+            return Command.takeRecall(pose)
+        }
+        function depart(): void {
+            Command.callDepart()
+        }
+        function pose(): string {
+            return Command.takePose()
+        }
         function isOpen(): bool {
             return Command.armed
         }
@@ -55,9 +70,9 @@ ShellRoot {
                 exclusionMode: ExclusionMode.Ignore
                 WlrLayershell.namespace: "kirractrl"
                 WlrLayershell.layer: bay.lifted ? WlrLayer.Overlay : WlrLayer.Bottom
-                WlrLayershell.keyboardFocus: bay.lifted ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+                WlrLayershell.keyboardFocus: bay.lifted && !bay.returning ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
-                mask: bay.lifted ? hitMask : passMask
+                mask: bay.lifted && !bay.returning ? hitMask : passMask
 
                 Region {
                     id: passMask
@@ -70,7 +85,7 @@ ShellRoot {
 
                 Shortcut {
                     sequence: "Escape"
-                    enabled: bay.lifted
+                    enabled: bay.lifted && !bay.seizing
                     onActivated: Command.dismiss()
                 }
 
@@ -116,6 +131,26 @@ ShellRoot {
                     }
                     function onClose() {
                         bay.sleep()
+                    }
+                    function onLock() {
+                        if (session.onFocusedMonitor)
+                            bay.seize()
+                    }
+                    function onPark() {
+                        if (bay.seizing)
+                            bay.park()
+                    }
+                    function onRecall(pose: string) {
+                        if (session.onFocusedMonitor)
+                            bay.recall(pose)
+                    }
+                    function onDepart() {
+                        if (bay.seizing)
+                            bay.depart()
+                    }
+                    function onPosePull() {
+                        if (bay.seizing)
+                            bay.capturePose()
                     }
                 }
 

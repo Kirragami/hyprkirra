@@ -15,6 +15,12 @@ Item {
     property real veil: 0
     property bool locked: false
     property bool armed: false
+    property bool seizing: false
+    property bool returning: false
+    property bool frozen: false
+    property real travel: 0
+    property real morph: 0
+    property real glitch: 0
     property int selected: 0
     property string mode: ""
     property string query: ""
@@ -22,7 +28,7 @@ Item {
     property string selectedName: ""
     property int seekLive: 0
 
-    readonly property bool lifted: bay.armed || bay.heat > 0.01 || bay.fire > 0.01 || bay.veil > 0.01
+    readonly property bool lifted: bay.armed || bay.heat > 0.01 || bay.fire > 0.01 || bay.veil > 0.01 || bay.seizing
     readonly property real pad: 10
     readonly property real padY: 34
     readonly property real dock: 312
@@ -69,6 +75,9 @@ Item {
     }
     readonly property real dockX: bay.viewW - bay.pad - bay.framePad - bay.dock
     readonly property real dockY: bay.viewH - bay.dock - bay.padY
+    readonly property real lockSize: Math.min(bay.viewW, bay.viewH) * 0.64
+    readonly property real lockX: (bay.viewW - bay.lockSize) * 0.5
+    readonly property real lockY: (bay.viewH - bay.lockSize) * 0.5
 
     anchors.fill: parent
     opacity: (bay.paused && !bay.lifted) ? 0 : bay.appear
@@ -162,6 +171,8 @@ Item {
     }
 
     function sleep(): void {
+        if (bay.seizing)
+            return
         if (!bay.lifted)
             return
         heatUp.stop()
@@ -171,6 +182,92 @@ Item {
         bay.armed = false
         machine.clearMarks()
         retract.restart()
+    }
+
+    function seize(): void {
+        if (!Command.beginFlight())
+            return
+        if (bay.armed)
+            Command.dismiss()
+        retract.stop()
+        heatUp.stop()
+        stirAnim.stop()
+        unveil.stop()
+        glide.stop()
+        bay.fire = 0
+        bay.heat = 0
+        bay.locked = false
+        bay.mode = ""
+        bay.seizing = true
+        bay.returning = false
+        bay.travel = 0
+        bay.morph = 0
+        bay.glitch = 0
+        veilIn.restart()
+        flyWait.restart()
+    }
+
+    function park(): void {
+        flyWait.stop()
+        flight.stop()
+        morphIn.stop()
+        glitchIn.stop()
+        unveil.stop()
+        glide.stop()
+        seizeWatch.stop()
+        veilIn.stop()
+        bay.veil = 0
+        bay.frozen = false
+        bay.returning = false
+        bay.seizing = false
+        bay.travel = 0
+        bay.morph = 0
+        bay.glitch = 0
+    }
+
+    function capturePose(): void {
+        bay.frozen = true
+        Command.pose = machine.poseJson()
+    }
+
+    function recall(pose: string): void {
+        flyWait.stop()
+        flight.stop()
+        morphIn.stop()
+        glitchIn.stop()
+        unveil.stop()
+        glide.stop()
+        seizeWatch.stop()
+        veilIn.stop()
+        bay.fire = 0
+        bay.heat = 0
+        bay.locked = false
+        bay.mode = ""
+        bay.seizing = true
+        bay.returning = true
+        bay.frozen = true
+        bay.travel = 1
+        bay.morph = 0
+        bay.glitch = 1
+        bay.veil = 1
+        machine.applyPose(pose)
+    }
+
+    function depart(): void {
+        if (!bay.seizing)
+            return
+        bay.returning = true
+        bay.frozen = false
+        unveil.start()
+    }
+
+    function handOff(): void {
+        const home = String(Quickshell.env("HOME") || "")
+        Quickshell.execDetached([
+            "env", "KIRRA_LOCK_HELD=1",
+            "qs", "-n", "-p", home + "/Projects/hyprkirra/kirralock"
+        ])
+        seizeWatch.restart()
     }
 
     function clearSearch(): void {
@@ -383,11 +480,13 @@ Item {
         id: dim
         z: 0
         x: machine.x - 240
-        y: machine.y + 10 - (bay.slabCount + 1) * 72 - 320
+        y: bay.seizing ? machine.y + (machine.height - height) * 0.5 : machine.y + 10 - (bay.slabCount + 1) * 72 - 320
         width: machine.width + 480
-        height: machine.y + machine.height + 180 - dim.y
+        height: bay.seizing ? machine.height + 560 : machine.y + machine.height + 180 - dim.y
         opacity: bay.veil
         visible: opacity > 0.02
+        antialiasing: true
+        renderStrategy: Canvas.Immediate
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
         onXChanged: requestPaint()
@@ -395,9 +494,9 @@ Item {
         onPaint: {
             const ctx = getContext("2d")
             ctx.reset()
-            const cx = width * 0.5
             const hubY = machine.y - dim.y + machine.height * 0.5
-            const cy = hubY - 240
+            const cx = width * 0.5
+            const cy = bay.seizing ? hubY : hubY - 240
             const rx = width * 0.48
             const ry = height * 0.54
             ctx.save()
@@ -416,16 +515,23 @@ Item {
         }
     }
 
+    GlitchVeil {
+        anchors.fill: parent
+        z: 1
+        amount: bay.glitch
+    }
+
     Machine {
         id: machine
-        x: bay.dockX
-        y: bay.dockY
-        width: bay.dock
-        height: bay.dock
-        paused: (bay.paused && !bay.lifted) || bay.appear < 0.02
+        x: bay.dockX + (bay.lockX - bay.dockX) * bay.travel
+        y: bay.dockY + (bay.lockY - bay.dockY) * bay.travel
+        width: bay.dock + (bay.lockSize - bay.dock) * bay.travel
+        height: width
+        paused: bay.frozen || (bay.paused && !bay.lifted) || bay.appear < 0.02
         boot: bay.boot
         heat: bay.heat
         locked: bay.locked
+        markBlend: bay.morph
         accentOut: bay.mode === "search" ? bay.fire : 0
         liveSig: "101000"
         z: 2
@@ -763,9 +869,74 @@ Item {
         }
         ScriptAction {
             script: {
-                if (!bay.armed)
+                if (!bay.armed && !bay.seizing)
                     bay.mode = ""
             }
+        }
+    }
+
+    Timer {
+        id: flyWait
+        interval: 180
+        onTriggered: flight.start()
+    }
+
+    NumberAnimation {
+        id: flight
+        target: bay
+        property: "travel"
+        to: 1
+        duration: 540
+        easing.type: Easing.InOutCubic
+        onFinished: morphIn.start()
+    }
+
+    NumberAnimation {
+        id: morphIn
+        target: bay
+        property: "morph"
+        to: 1
+        duration: 480
+        easing.type: Easing.OutCubic
+        onFinished: glitchIn.start()
+    }
+
+    NumberAnimation {
+        id: glitchIn
+        target: bay
+        property: "glitch"
+        to: 1
+        duration: 1100
+        easing.type: Easing.InCubic
+        onFinished: bay.handOff()
+    }
+
+    NumberAnimation {
+        id: unveil
+        target: bay
+        property: "glitch"
+        to: 0
+        duration: 560
+        easing.type: Easing.OutCubic
+        onFinished: glide.start()
+    }
+
+    NumberAnimation {
+        id: glide
+        target: bay
+        property: "travel"
+        to: 0
+        duration: 540
+        easing.type: Easing.InOutCubic
+        onFinished: Command.callPark()
+    }
+
+    Timer {
+        id: seizeWatch
+        interval: 4000
+        onTriggered: {
+            if (bay.seizing)
+                Command.callPark()
         }
     }
 }
