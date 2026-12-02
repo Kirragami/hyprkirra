@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import Quickshell
 import QtQuick
+import QtQuick.Effects
 import "svc"
 
 Item {
@@ -12,6 +13,13 @@ Item {
     property real boot: 0
     property real swap: 1
     property bool leaving: false
+    property bool frozen: false
+    property string heldSum: ""
+    property string heldBody: ""
+    property string heldIcon: ""
+    property bool heldHiganbana: false
+    property string matchApp: ""
+    property string matchTitle: ""
 
     readonly property int tileS: 76
     readonly property int boxW: 400
@@ -25,16 +33,21 @@ Item {
         const app = toast.clip(toast.plain(toast.appNameRaw), 22)
         return app.length ? app.toUpperCase() : "SYS"
     }
-    readonly property string sumText: toast.packTitle()
-    readonly property string bodyText: toast.packBody()
-    readonly property string iconSrc: toast.iconOf(toast.notif)
-    readonly property real slide: toast.gate(0.80, 0.94)
-    readonly property real iconOn: toast.gate(0.60, 0.78)
-    readonly property real copyOn: toast.gate(0.82, 0.94)
+    readonly property string sumText: toast.frozen ? toast.heldSum : toast.packTitle()
+    readonly property string bodyText: toast.frozen ? toast.heldBody : toast.packBody()
+    readonly property string iconSrc: toast.frozen ? toast.heldIcon : toast.iconOf(toast.notif)
+    readonly property bool higanbana: toast.frozen ? toast.heldHiganbana : toast.plain(toast.sumRaw) === "みなみ"
+    readonly property real bloom: 1
+    readonly property real slide: toast.higanbana ? 1 : toast.gate(0.80, 0.94)
+    readonly property real iconOn: toast.higanbana || toast.leaving ? 1 : toast.gate(0.60, 0.78)
+    readonly property real copyOn: toast.higanbana || toast.leaving ? 1 : toast.gate(0.82, 0.94)
+    readonly property real stripH: toast.higanbana ? Math.max(5, toast.tileS * toast.gate(0.0, 0.16)) : toast.tileS
+    readonly property real lead: toast.higanbana ? toast.gate(0.16, 0.70) : 1
+    readonly property real trail: toast.higanbana ? Math.min(toast.lead, toast.gate(0.38, 0.92)) : 1
     readonly property real tileW: toast.morphW()
     readonly property real tileH: toast.morphH()
-    readonly property real tileX: (toast.boxW + (toast.tileS - toast.tileW) * 0.5) * (1 - toast.slide)
-    readonly property real tileY: (toast.tileS - toast.tileH) * 0.5
+    readonly property real tileX: toast.higanbana ? 0 : (toast.boxW + (toast.tileS - toast.tileW) * 0.5) * (1 - toast.slide)
+    readonly property real tileY: toast.higanbana ? 0 : (toast.tileS - toast.tileH) * 0.5
 
     signal done()
     signal hide()
@@ -42,7 +55,7 @@ Item {
 
     width: toast.cardW
     height: toast.cardH
-    opacity: toast.boot > 0.001 ? 1 : 0
+    opacity: toast.fade()
 
     function gate(a: real, b: real): real {
         if (toast.boot >= 1)
@@ -50,7 +63,21 @@ Item {
         return Math.max(0, Math.min(1, (toast.boot - a) / Math.max(0.001, b - a)))
     }
 
+    function fade(): real {
+        return toast.boot > 0.001 ? 1 : 0
+    }
+
+    function inMs(): int {
+        return toast.higanbana ? 2100 : 1100
+    }
+
+    function outMs(): int {
+        return toast.higanbana ? 1600 : 1100
+    }
+
     function morphW(): real {
+        if (toast.higanbana)
+            return toast.tileS
         const dot = 5
         if (toast.boot < 0.16)
             return Math.max(0.5, dot * toast.gate(0, 0.16))
@@ -58,6 +85,8 @@ Item {
     }
 
     function morphH(): real {
+        if (toast.higanbana)
+            return toast.tileS
         const thin = 5
         if (toast.boot < 0.42)
             return toast.boot < 0.16 ? Math.max(0.5, thin * toast.gate(0, 0.16)) : thin
@@ -105,21 +134,33 @@ Item {
     }
 
     function packTitle(): string {
-        const app = toast.appNameRaw
-        let title = toast.plain(toast.sumRaw)
-        const lines = toast.peel(toast.bodyLines(toast.bodyRaw), app)
+        return toast.packTitleOf(toast.notif)
+    }
+
+    function packBody(): string {
+        return toast.packBodyOf(toast.notif)
+    }
+
+    function packTitleOf(n: var): string {
+        if (!n)
+            return toast.frozen ? toast.heldSum : ""
+        const app = String(n.appName || n.desktopEntry || "")
+        let title = toast.plain(String(n.summary || ""))
+        const lines = toast.peel(toast.bodyLines(String(n.body || "")), app)
         const rest = toast.plain(lines.join(" "))
         if (toast.isOrigin(title) && rest.length)
             title = rest
         if (!title.length)
-            title = rest.length ? rest : toast.appLabel
-        return toast.clip(title, 52)
+            title = rest
+        return title.length ? toast.clip(title, 52) : ""
     }
 
-    function packBody(): string {
-        const app = toast.appNameRaw
-        let title = toast.plain(toast.sumRaw)
-        const lines = toast.peel(toast.bodyLines(toast.bodyRaw), app)
+    function packBodyOf(n: var): string {
+        if (!n)
+            return ""
+        const app = String(n.appName || n.desktopEntry || "")
+        let title = toast.plain(String(n.summary || ""))
+        const lines = toast.peel(toast.bodyLines(String(n.body || "")), app)
         let rest = toast.plain(lines.join(" "))
         if (toast.isOrigin(title) && rest.length)
             return ""
@@ -130,7 +171,7 @@ Item {
         if (rest.indexOf(title) === 0)
             rest = rest.slice(title.length).replace(/^[\s\-–—:]+/, "")
         rest = rest.replace(/^(https?:\/\/)?[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(:\d+)?\s+/i, "")
-        return rest.length ? toast.clip(rest, 120) : ""
+        return rest.length ? (toast.higanbana ? rest : toast.clip(rest, 120)) : ""
     }
 
     function clip(s: string, n: int): string {
@@ -160,13 +201,38 @@ Item {
     function appKey(n: var): string {
         if (!n)
             return ""
-        return String(n.appName || n.desktopEntry || "").toLowerCase()
+        const desk = String(n.desktopEntry || "").toLowerCase()
+        const app = String(n.appName || "").toLowerCase()
+        if (desk.length)
+            return desk
+        if (/teams/.test(app))
+            return "teams"
+        if (/discord/.test(app))
+            return "discord"
+        if (/chrome|chromium|brave|firefox/.test(app))
+            return "chrome"
+        return app
     }
 
     function titleKey(n: var): string {
         if (!n)
             return ""
-        return String(n.summary || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().toLowerCase()
+        let sum = String(n.summary || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+        const lines = String(n.body || "").replace(/<[^>]+>/g, " ").replace(/\r/g, "").split(/\n+/).map(function (l) {
+            return l.replace(/\s+/g, " ").trim()
+        }).filter(function (l) {
+            return l.length > 0
+        })
+        let rest = lines.slice()
+        if (rest.length >= 2 && toast.isOrigin(rest[0]))
+            rest = rest.slice(1)
+        if (toast.isOrigin(sum) && rest.length)
+            sum = rest[0]
+        sum = sum.replace(/\s*\(\d+\)\s*$/, "").trim().toLowerCase()
+        const cut = sum.search(/\s*[:—–]\s+\S/)
+        if (cut > 0 && cut <= 42)
+            sum = sum.slice(0, cut).trim()
+        return sum
     }
 
     function isCli(n: var): bool {
@@ -174,16 +240,48 @@ Item {
         return a === "" || a === "notify-send" || a === "notify_send" || a === "libnotify" || a === "gdbus"
     }
 
+    function isChat(n: var): bool {
+        if (!n)
+            return false
+        const blob = String(n.appName || "") + " " + String(n.desktopEntry || "") + " " + toast.appKey(n)
+        if (/discord|teams|slack|telegram|signal|whatsapp/i.test(blob))
+            return true
+        return /^chrome-/.test(String(n.desktopEntry || "").toLowerCase())
+    }
+
+    function rememberKeys(n: var): void {
+        const src = n || toast.pending || toast.notif
+        const a = toast.appKey(src)
+        const t = toast.titleKey(src)
+        if (a.length)
+            toast.matchApp = a
+        if (t.length)
+            toast.matchTitle = t
+    }
+
     function matches(n: var): bool {
-        const cur = toast.pending || toast.notif
-        if (!cur || !n)
+        if (!n || toast.isCli(n))
             return false
-        if (toast.isCli(cur) || toast.isCli(n))
+        const a = toast.appKey(n)
+        if (!a.length)
             return false
+        const slot = toast.matchApp.length ? toast.matchApp : toast.appKey(toast.pending || toast.notif)
+        if (!slot.length || a !== slot)
+            return false
+        if (toast.isChat(n) || toast.isChat(toast.pending || toast.notif))
+            return true
         const title = toast.titleKey(n)
-        if (!title.length || toast.titleKey(cur) !== title)
+        const have = toast.matchTitle.length ? toast.matchTitle : toast.titleKey(toast.pending || toast.notif)
+        if (!title.length || !have.length)
             return false
-        return toast.appKey(cur) === toast.appKey(n)
+        return title === have
+    }
+
+    function bumpHold(): void {
+        if (toast.leaving)
+            return
+        hold.interval = toast.holdMs()
+        hold.restart()
     }
 
     function replaceWith(n: var): void {
@@ -191,13 +289,22 @@ Item {
             return
         n.tracked = true
         toast.pending = n
+        toast.rememberKeys(n)
+        toast.frozen = false
         if (toast.leaving) {
             toast.leaving = false
             outAnim.stop()
-            inAnim.duration = Math.max(1, Math.round(1100 * (1 - toast.boot)))
-            inAnim.restart()
+            if (toast.boot < 1) {
+                inAnim.duration = Math.max(1, Math.round(toast.inMs() * (1 - toast.boot)))
+                inAnim.restart()
+            }
         }
-        hold.stop()
+        toast.bumpHold()
+        if (toast.packBodyOf(n) === toast.bodyText && toast.packTitleOf(n) === toast.sumText) {
+            toast.commitPending()
+            toast.bumpHold()
+            return
+        }
         swapAnim.restart()
     }
 
@@ -233,10 +340,18 @@ Item {
     function leave(): void {
         if (toast.leaving)
             return
+        toast.heldSum = toast.sumText
+        toast.heldBody = toast.bodyText
+        toast.heldIcon = toast.iconSrc
+        toast.heldHiganbana = toast.higanbana
+        toast.frozen = true
         toast.leaving = true
+        toast.pending = null
+        swapAnim.stop()
+        toast.swap = 1
         hold.stop()
         inAnim.stop()
-        outAnim.duration = Math.max(1, Math.round(1100 * toast.boot))
+        outAnim.duration = Math.max(1, Math.round(toast.outMs() * toast.boot))
         outAnim.restart()
     }
 
@@ -250,15 +365,26 @@ Item {
     }
 
     Component.onCompleted: {
-        inAnim.duration = Math.max(1, Math.round(1100 * (1 - toast.boot)))
+        toast.rememberKeys(null)
+        inAnim.duration = Math.max(1, Math.round(toast.inMs() * (1 - toast.boot)))
         inAnim.restart()
     }
+
+    onSumRawChanged: toast.rememberKeys(null)
+    onBodyRawChanged: toast.rememberKeys(null)
 
     Connections {
         target: toast.notif
         ignoreUnknownSignals: true
         function onClosed(): void {
-            toast.leave()
+            toast.rememberKeys(null)
+            if (toast.leaving || toast.pending)
+                return
+            toast.heldSum = toast.sumText
+            toast.heldBody = toast.bodyText
+            toast.heldIcon = toast.iconSrc
+            toast.heldHiganbana = toast.higanbana
+            toast.frozen = true
         }
     }
 
@@ -268,7 +394,7 @@ Item {
         property: "boot"
         to: 1
         duration: 1100
-        easing.type: Easing.Linear
+        easing.type: toast.higanbana ? Easing.InOutCubic : Easing.Linear
         onStopped: {
             if (toast.boot >= 1 && !toast.leaving) {
                 hold.interval = toast.holdMs()
@@ -283,7 +409,7 @@ Item {
         property: "boot"
         to: 0
         duration: 1100
-        easing.type: Easing.Linear
+        easing.type: toast.higanbana ? Easing.InCubic : Easing.Linear
         onStopped: {
             if (toast.boot <= 0.001)
                 toast.done()
@@ -315,12 +441,7 @@ Item {
             easing.type: Easing.OutCubic
         }
         ScriptAction {
-            script: {
-                if (toast.boot >= 1 && !toast.leaving) {
-                    hold.interval = toast.holdMs()
-                    hold.restart()
-                }
-            }
+            script: toast.bumpHold()
         }
     }
 
@@ -331,89 +452,196 @@ Item {
         onClicked: toast.dismiss()
     }
 
-    Rectangle {
-        id: tile
-        x: toast.tileX
-        y: toast.tileY
-        width: toast.tileW
-        height: toast.tileH
-        color: "#ffffff"
-        clip: true
-
-        Image {
-            id: glyph
-            visible: glyph.status === Image.Ready
-            source: toast.iconSrc
-            width: 36
-            height: 36
-            sourceSize.width: 36
-            sourceSize.height: 36
-            fillMode: Image.PreserveAspectFit
-            anchors.centerIn: parent
-            opacity: toast.iconOn * toast.swap
-            asynchronous: true
-        }
-
-        Text {
-            visible: glyph.status !== Image.Ready
-            text: "\uf0e0"
-            color: "#070707"
-            font.family: Theme.fontMono
-            font.pixelSize: 26
-            anchors.centerIn: parent
-            opacity: toast.iconOn * toast.swap
-        }
-    }
-
     Item {
-        id: box
-        x: toast.tileX + toast.tileW
-        y: 0
-        width: toast.boxW * toast.slide
-        height: toast.tileS
+        id: stage
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        width: toast.cardW
+        height: toast.stripH
         clip: true
+
+        Item {
+            id: revealed
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            width: toast.higanbana ? Math.max(0, toast.cardW * toast.lead) : toast.cardW
+            height: toast.tileS
+            clip: true
+
+            Item {
+                width: toast.cardW
+                height: toast.tileS
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
 
             Rectangle {
-                width: toast.boxW
+                id: tile
+                x: toast.tileX
+                y: toast.tileY
+                width: toast.tileW
+                height: toast.tileH
+                color: toast.higanbana ? Theme.higanInk : "#ffffff"
+                clip: true
+
+                Image {
+                    id: glyph
+                    visible: glyph.status === Image.Ready
+                    source: toast.iconSrc
+                    width: 36
+                    height: 36
+                    sourceSize.width: 36
+                    sourceSize.height: 36
+                    fillMode: Image.PreserveAspectFit
+                    anchors.centerIn: parent
+                    opacity: toast.iconOn
+                    asynchronous: true
+                }
+
+                Text {
+                    visible: glyph.status !== Image.Ready
+                    text: "\uf0e0"
+                    color: toast.higanbana ? Theme.higanIvory : "#070707"
+                    font.family: Theme.fontMono
+                    font.pixelSize: 26
+                    anchors.centerIn: parent
+                    opacity: toast.iconOn
+                }
+            }
+
+            Item {
+                id: box
+                x: toast.tileX + toast.tileW
+                y: 0
+                width: toast.boxW * toast.slide
                 height: toast.tileS
-                color: "#070707"
+                clip: true
 
-                Column {
-                    width: parent.width - 28
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 14
-                    spacing: 2
-                    opacity: toast.copyOn * toast.swap
+                Rectangle {
+                    width: toast.boxW
+                    height: toast.tileS
+                    color: toast.higanbana ? Theme.higanInk : "#070707"
 
-                    Text {
-                        width: parent.width
-                        text: toast.sumText
-                        color: "#f3f3f3"
-                        font.family: Theme.fontHud
-                        font.pixelSize: 16
-                        font.letterSpacing: 0.2
-                        font.bold: true
-                        elide: Text.ElideRight
-                        wrapMode: Text.NoWrap
-                        textFormat: Text.PlainText
+                    HiganbanaPage {
+                        anchors.fill: parent
+                        visible: toast.higanbana
+                        shown: toast.copyOn
+                        bloom: toast.bloom
                     }
 
-                    Text {
-                        visible: toast.bodyText.length > 0
-                        width: parent.width
-                        height: 34
-                        text: toast.bodyText
-                        color: "#b4b4b4"
-                        font.family: Theme.fontHud
-                        font.pixelSize: 13
-                        elide: Text.ElideRight
-                        wrapMode: Text.Wrap
-                        maximumLineCount: 2
-                        clip: true
-                        textFormat: Text.PlainText
+                    Rectangle {
+                        visible: toast.higanbana
+                        anchors.fill: parent
+                        color: Theme.higanInk
+                        opacity: 0.34
+                    }
+
+                    Column {
+                        id: copy
+                        width: parent.width - 28
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.leftMargin: 14
+                        spacing: 2
+                        opacity: toast.copyOn
+
+                        Text {
+                            width: parent.width
+                            text: toast.sumText
+                            color: toast.higanbana ? Theme.higanIvory : "#f3f3f3"
+                            font.family: toast.higanbana ? Theme.fontHigan : Theme.fontHud
+                            font.pixelSize: 16
+                            font.letterSpacing: 0.2
+                            font.bold: !toast.higanbana
+                            style: toast.higanbana ? Text.Outline : Text.Normal
+                            styleColor: "#000000"
+                            elide: Text.ElideRight
+                            wrapMode: Text.NoWrap
+                            textFormat: Text.PlainText
+                            layer.enabled: toast.higanbana
+                            layer.smooth: true
+                            layer.effect: MultiEffect {
+                                autoPaddingEnabled: true
+                                shadowEnabled: true
+                                shadowBlur: 1.0
+                                shadowScale: 1.28
+                                shadowColor: "#000000"
+                                shadowOpacity: 1.0
+                                shadowHorizontalOffset: 0
+                                shadowVerticalOffset: 0
+                            }
+                        }
+
+                        Rectangle {
+                            visible: toast.higanbana
+                            width: 42
+                            height: 1
+                            color: Theme.higanRed
+                            opacity: 0.7
+                        }
+
+                        Text {
+                            visible: toast.bodyText.length > 0 || toast.swap < 0.999
+                            width: parent.width
+                            height: 34
+                            text: toast.bodyText
+                            color: toast.higanbana ? Theme.higanMute : "#b4b4b4"
+                            font.family: toast.higanbana ? Theme.fontHigan : Theme.fontHud
+                            font.pixelSize: 13
+                            style: toast.higanbana ? Text.Outline : Text.Normal
+                            styleColor: "#000000"
+                            elide: Text.ElideRight
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            clip: !toast.higanbana
+                            textFormat: Text.PlainText
+                            opacity: toast.copyOn * toast.swap
+                            transform: Translate {
+                                y: (1 - toast.swap) * 8
+                            }
+                            layer.enabled: toast.higanbana
+                            layer.smooth: true
+                            layer.effect: MultiEffect {
+                                autoPaddingEnabled: true
+                                shadowEnabled: true
+                                shadowBlur: 1.0
+                                shadowScale: 1.24
+                                shadowColor: "#000000"
+                                shadowOpacity: 1.0
+                                shadowHorizontalOffset: 0
+                                shadowVerticalOffset: 0
+                            }
+                        }
                     }
                 }
+            }
+            }
+        }
+
+        Rectangle {
+            visible: toast.higanbana
+            color: "transparent"
+            x: toast.lead < 0.008 ? toast.cardW - 5 : toast.cardW * (1 - toast.lead)
+            width: toast.lead < 0.008 ? 5 : toast.cardW * Math.max(0, toast.lead - toast.trail)
+            height: parent.height
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop {
+                    position: 0.0
+                    color: Theme.higanRed
+                }
+                GradientStop {
+                    position: 0.12
+                    color: Theme.higanRed
+                }
+                GradientStop {
+                    position: 0.48
+                    color: Qt.rgba(Theme.higanRed.r, Theme.higanRed.g, Theme.higanRed.b, 0.42)
+                }
+                GradientStop {
+                    position: 1.0
+                    color: Qt.rgba(Theme.higanRed.r, Theme.higanRed.g, Theme.higanRed.b, 0)
+                }
+            }
         }
     }
 }

@@ -16,4 +16,11 @@ QtObject {
 
     readonly property string fontHud: "Fira Sans"
     readonly property string fontMono: "JetBrainsMono Nerd Font"
+    readonly property string fontHigan: "Noto Serif CJK JP"
+
+    readonly property color higanInk: "#12080c"
+    readonly property color higanRed: "#c41e3a"
+    readonly property color higanIvory: "#f2e4e6"
+    readonly property color higanMute: "#c4a8ad"
+    readonly property color higanAnther: "#f3d7a8"
 }

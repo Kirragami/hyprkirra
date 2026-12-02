@@ -17,6 +17,7 @@ Item {
 
     property var store: ({})
     property int nextSid: 1
+    property var waiters: []
 
     implicitWidth: bay.cardW
     implicitHeight: bay.bayH
@@ -43,13 +44,50 @@ Item {
     function appKey(n: var): string {
         if (!n)
             return ""
-        return String(n.appName || n.desktopEntry || "").toLowerCase()
+        const desk = String(n.desktopEntry || "").toLowerCase()
+        const app = String(n.appName || "").toLowerCase()
+        if (desk.length)
+            return desk
+        if (/teams/.test(app))
+            return "teams"
+        if (/discord/.test(app))
+            return "discord"
+        if (/chrome|chromium|brave|firefox/.test(app))
+            return "chrome"
+        return app
     }
 
     function titleKey(n: var): string {
         if (!n)
             return ""
-        return String(n.summary || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().toLowerCase()
+        let sum = String(n.summary || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+        const app = String(n.appName || n.desktopEntry || "")
+        const lines = String(n.body || "").replace(/<[^>]+>/g, " ").replace(/\r/g, "").split(/\n+/).map(function (l) {
+            return l.replace(/\s+/g, " ").trim()
+        }).filter(function (l) {
+            return l.length > 0
+        })
+        let rest = lines.slice()
+        if (rest.length >= 2 && bay.isOrigin(rest[0]))
+            rest = rest.slice(1)
+        if (bay.isOrigin(sum) && rest.length)
+            sum = rest[0]
+        sum = sum.replace(/\s*\(\d+\)\s*$/, "").trim().toLowerCase()
+        const cut = sum.search(/\s*[:—–]\s+\S/)
+        if (cut > 0 && cut <= 42)
+            sum = sum.slice(0, cut).trim()
+        return sum
+    }
+
+    function isOrigin(s: string): bool {
+        const t = String(s || "").trim()
+        if (!t.length)
+            return false
+        if (/^https?:\/\//i.test(t))
+            return true
+        if (/^[a-z0-9][a-z0-9-]*(\.[a-z0-9-]+)+(:\d+)?$/i.test(t))
+            return true
+        return false
     }
 
     function isCli(n: var): bool {
@@ -57,15 +95,28 @@ Item {
         return a === "" || a === "notify-send" || a === "notify_send" || a === "libnotify" || a === "gdbus"
     }
 
+    function isChat(n: var): bool {
+        if (!n)
+            return false
+        const blob = String(n.appName || "") + " " + String(n.desktopEntry || "") + " " + bay.appKey(n)
+        if (/discord|teams|slack|telegram|signal|whatsapp/i.test(blob))
+            return true
+        return /^chrome-/.test(String(n.desktopEntry || "").toLowerCase())
+    }
+
     function sameAppSummary(a: var, b: var): bool {
         if (!a || !b)
             return false
         if (bay.isCli(a) || bay.isCli(b))
             return false
+        if (bay.appKey(a) !== bay.appKey(b))
+            return false
+        if (bay.isChat(a) || bay.isChat(b))
+            return true
         const title = bay.titleKey(b)
         if (!title.length || bay.titleKey(a) !== title)
             return false
-        return bay.appKey(a) === bay.appKey(b)
+        return true
     }
 
     function cardOf(sid: string): var {
@@ -84,6 +135,10 @@ Item {
         for (let i = 0; i < live.count; i++) {
             const sid = String(live.get(i).sid)
             const card = bay.cardOf(sid)
+            if (card && card.matches && card.matches(n)) {
+                card.replaceWith(n)
+                return
+            }
             const cur = (card && card.pending) ? card.pending : bay.store[sid]
             if (!bay.sameAppSummary(cur, n))
                 continue
@@ -103,6 +158,59 @@ Item {
             sid: sid
         })
         bay.trim()
+    }
+
+    function coalesce(): void {
+        for (let i = 0; i < live.count; i++) {
+            const keepSid = String(live.get(i).sid)
+            const keep = bay.store[keepSid]
+            const card = bay.cardOf(keepSid)
+            let j = i + 1
+            while (j < live.count) {
+                const extraSid = String(live.get(j).sid)
+                const extra = bay.store[extraSid]
+                if (!bay.sameAppSummary(keep, extra) && !(card && card.pending && bay.sameAppSummary(card.pending, extra))) {
+                    j++
+                    continue
+                }
+                if (card && card.replaceWith)
+                    card.replaceWith(extra)
+                bay.dropSid(extraSid)
+            }
+        }
+    }
+
+    function armIngest(n: var): void {
+        const next = bay.waiters.slice()
+        next.push({
+            n: n,
+            tries: 0
+        })
+        bay.waiters = next
+        arm.restart()
+    }
+
+    function pumpWaiters(): void {
+        const keep = []
+        const ready = []
+        for (let i = 0; i < bay.waiters.length; i++) {
+            const w = bay.waiters[i]
+            const n = w.n
+            const tries = w.tries + 1
+            if (bay.titleKey(n).length || tries >= 12)
+                ready.push(n)
+            else
+                keep.push({
+                    n: n,
+                    tries: tries
+                })
+        }
+        bay.waiters = keep
+        for (let i = 0; i < ready.length; i++)
+            bay.ingest(ready[i])
+        bay.coalesce()
+        if (bay.waiters.length)
+            arm.restart()
     }
 
     function trim(): void {
@@ -129,8 +237,14 @@ Item {
             if (n.lastGeneration)
                 return
             n.tracked = true
-            Qt.callLater(() => bay.ingest(n))
+            bay.armIngest(n)
         }
+    }
+
+    Timer {
+        id: arm
+        interval: 40
+        onTriggered: bay.pumpWaiters()
     }
 
     Column {
@@ -152,6 +266,8 @@ Item {
                 onHide: card.leave()
                 onDone: bay.dropSid(card.sid)
                 onSwapCommitted: n => bay.rewire(card.sid, n)
+                onSumRawChanged: bay.coalesce()
+                onBodyRawChanged: bay.coalesce()
             }
         }
     }
