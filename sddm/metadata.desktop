@@ -1,0 +1,11 @@
+[SddmGreeterTheme]
+Name=Kirra
+Description=Kirra HUD greeter
+Author=kirra
+Type=sddm-theme
+Version=0.1
+Theme-Id=kirra
+Theme-API=2.0
+QtVersion=6
+MainScript=Main.qml
+ConfigFile=theme.conf
